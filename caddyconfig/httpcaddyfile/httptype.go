@@ -563,6 +563,38 @@ func (ServerType) extractNamedRoutes(
 
 // serversFromPairings creates the servers for each pairing of addresses
 // to server blocks. Each pairing is essentially a server definition.
+// findAmbiguousKey returns the first key (in block order) that appears in
+// more than one of the server blocks. A map keeps this linear in the number
+// of keys; a pairwise scan was quadratic for configs with many sites.
+func findAmbiguousKey(blocks []serverBlock) (string, bool) {
+	owner := make(map[string]int)
+	var dup map[string]struct{}
+	for i, sb := range blocks {
+		for _, key := range sb.block.GetKeysText() {
+			j, seen := owner[key]
+			if !seen {
+				owner[key] = i
+			} else if j != i {
+				if dup == nil {
+					dup = make(map[string]struct{})
+				}
+				dup[key] = struct{}{}
+			}
+		}
+	}
+	if dup == nil {
+		return "", false
+	}
+	for _, sb := range blocks {
+		for _, key := range sb.block.GetKeysText() {
+			if _, ok := dup[key]; ok {
+				return key, true
+			}
+		}
+	}
+	return "", false
+}
+
 func (st *ServerType) serversFromPairings(
 	pairings []sbAddrAssociation,
 	options map[string]any,
@@ -591,17 +623,8 @@ func (st *ServerType) serversFromPairings(
 		// have the same host bound to the same interface (listener
 		// address), otherwise their routes will improperly be added
 		// to the same server (see issue #4635)
-		for j, sblock1 := range p.serverBlocks {
-			for _, key := range sblock1.block.GetKeysText() {
-				for k, sblock2 := range p.serverBlocks {
-					if k == j {
-						continue
-					}
-					if slices.Contains(sblock2.block.GetKeysText(), key) {
-						return nil, fmt.Errorf("ambiguous site definition: %s", key)
-					}
-				}
-			}
+		if key, ok := findAmbiguousKey(p.serverBlocks); ok {
+			return nil, fmt.Errorf("ambiguous site definition: %s", key)
 		}
 
 		var (

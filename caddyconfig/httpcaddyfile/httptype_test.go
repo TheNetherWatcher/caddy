@@ -463,3 +463,56 @@ func TestClientAuthConsolidation(t *testing.T) {
 		})
 	}
 }
+
+func TestAmbiguousSiteDefinition(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		input   string
+		wantErr string
+	}{
+		{
+			name:  "same key twice in one block is fine",
+			input: "a.com, a.com {\n}\nb.com {\n}",
+		},
+		{
+			name:    "key shared by two blocks",
+			input:   "a.com {\n}\nb.com, a.com {\n}",
+			wantErr: "ambiguous site definition: a.com",
+		},
+		{
+			// the first duplicated key in block order is reported
+			name:    "several shared keys",
+			input:   "a.com {\n}\nb.com {\n}\nc.com, b.com, a.com {\n}",
+			wantErr: "ambiguous site definition: a.com",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter := caddyfile.Adapter{ServerType: ServerType{}}
+			_, _, err := adapter.Adapt([]byte(tc.input), nil)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tc.wantErr {
+				t.Fatalf("got error %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func BenchmarkAdaptManySites(b *testing.B) {
+	var sb strings.Builder
+	for i := range 4000 {
+		fmt.Fprintf(&sb, "http://site%d.example.com {\n\trespond \"hi\"\n}\n", i)
+	}
+	input := []byte(sb.String())
+	adapter := caddyfile.Adapter{ServerType: ServerType{}}
+	b.ResetTimer()
+	for b.Loop() {
+		if _, _, err := adapter.Adapt(input, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
